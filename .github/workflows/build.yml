@@ -1,0 +1,67 @@
+name: Compilar mod
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Buscar el proyecto
+        run: |
+          ZIP=$(find . -iname '*.zip' | sort -V | tail -n 1)
+          if [ -n "$ZIP" ]; then
+            echo "Usando $ZIP"
+            unzip -q "$ZIP" -d _mod
+            BASE=_mod
+          else
+            BASE=.
+          fi
+          GRADLEW=$(find "$BASE" -name gradlew -type f | head -n 1)
+          if [ -z "$GRADLEW" ]; then
+            echo "::error::No esta el proyecto en el repositorio. Sube SuperheroesMod_github.zip."
+            echo "Archivos que hay ahora:"
+            find . -type f -not -path './.git/*'
+            exit 1
+          fi
+          echo "PROYECTO=$(dirname "$GRADLEW")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Compilar
+        working-directory: ${{ env.PROYECTO }}
+        env:
+          VERSION: "0.1.0"
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew build --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Resumen de errores
+        if: failure()
+        run: |
+          {
+            echo '### Errores'
+            echo '```'
+            grep -A4 -E 'error:|What went wrong' build.log | head -n 80 || tail -n 60 build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: mod-jar
+          path: ${{ env.PROYECTO }}/build/libs/*.jar
